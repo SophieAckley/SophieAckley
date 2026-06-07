@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCR 拍照识别 → 表格</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --success: #059669;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      background: var(--primary);
+      color: #fff;
+      padding: 16px 20px;
+      text-align: center;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 700; }
+    header p  { font-size: 0.82rem; opacity: .85; margin-top: 4px; }
+
+    .container { max-width: 900px; margin: 0 auto; padding: 20px 16px; }
+
+    /* ── Capture card ── */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.06);
+    }
+    .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 14px; }
+
+    .capture-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 18px;
+      border: none;
+      border-radius: 8px;
+      font-size: .9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s;
+    }
+    .btn-primary  { background: var(--primary); color: #fff; }
+    .btn-primary:hover  { background: var(--primary-hover); }
+    .btn-success  { background: var(--success); color: #fff; }
+    .btn-success:hover  { background: #047857; }
+    .btn-outline  { background: transparent; color: var(--primary); border: 2px solid var(--primary); }
+    .btn-outline:hover  { background: #ede9fe; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* hidden file input */
+    #fileInput { display: none; }
+
+    /* live camera preview */
+    #cameraSection { width: 100%; display: none; flex-direction: column; align-items: center; gap: 10px; }
+    #videoEl {
+      width: 100%; max-width: 480px; border-radius: 10px;
+      border: 2px solid var(--primary); background: #000;
+    }
+
+    /* image preview */
+    #previewSection { width: 100%; display: none; align-items: center; flex-direction: column; gap: 10px; }
+    #previewImg {
+      max-width: 100%; max-height: 320px;
+      border-radius: 10px; border: 1px solid var(--border);
+      box-shadow: 0 2px 8px rgba(0,0,0,.1);
+    }
+
+    /* progress */
+    #progressWrap { width: 100%; display: none; }
+    #progressBar {
+      height: 8px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--primary), #818cf8);
+      width: 0; transition: width .3s;
+    }
+    #progressBg { background: var(--border); border-radius: 4px; overflow: hidden; }
+    #progressLabel { font-size: .8rem; color: var(--muted); margin-top: 4px; text-align: center; }
+
+    /* ── Settings ── */
+    .settings-row {
+      display: flex; flex-wrap: wrap; gap: 12px;
+      margin-top: 8px; align-items: center;
+    }
+    .settings-row label { font-size: .85rem; font-weight: 600; }
+    .settings-row select, .settings-row input[type=text] {
+      padding: 6px 10px; border: 1px solid var(--border);
+      border-radius: 6px; font-size: .85rem;
+    }
+
+    /* ── Table result ── */
+    #resultSection { display: none; }
+    .table-toolbar {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 10px; margin-bottom: 12px;
+    }
+    .table-toolbar h2 { font-size: 1rem; font-weight: 600; }
+    .toolbar-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%; border-collapse: collapse;
+      font-size: .875rem; min-width: 400px;
+    }
+    th {
+      background: var(--primary); color: #fff;
+      padding: 10px 12px; text-align: left;
+      font-weight: 600; white-space: nowrap;
+    }
+    td {
+      padding: 8px 12px; border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    td[contenteditable=true]:focus {
+      outline: 2px solid var(--primary);
+      border-radius: 4px;
+      background: #ede9fe;
+    }
+    tr:hover td { background: #f8f5ff; }
+    tr:last-child td { border-bottom: none; }
+
+    .raw-text-toggle { margin-top: 16px; }
+    .raw-text-toggle summary {
+      cursor: pointer; font-size: .85rem; color: var(--muted);
+      font-weight: 600; list-style: none; padding: 6px 0;
+    }
+    #rawText {
+      margin-top: 8px; padding: 12px; background: #f1f5f9;
+      border-radius: 8px; font-size: .8rem; white-space: pre-wrap;
+      max-height: 160px; overflow-y: auto; line-height: 1.6;
+    }
+
+    /* toast */
+    #toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: #1e293b; color: #fff; padding: 10px 20px;
+      border-radius: 8px; font-size: .875rem;
+      opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 999;
+    }
+    #toast.show { opacity: 1; }
+
+    @media (max-width: 480px) {
+      .btn { padding: 10px 14px; font-size: .85rem; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>📷 OCR 拍照识别 → 表格</h1>
+  <p>拍摄或上传图片，自动识别文字并整理成可编辑表格</p>
+</header>
+
+<div class="container">
+
+  <!-- Capture Card -->
+  <div class="card">
+    <h2>第一步：获取图片</h2>
+    <div class="capture-area">
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btnCamera">📷 打开摄像头</button>
+        <label class="btn btn-outline" for="fileInput">🖼️ 选择图片</label>
+        <input type="file" id="fileInput" accept="image/*" capture="environment" />
+      </div>
+
+      <!-- Live camera -->
+      <div id="cameraSection">
+        <video id="videoEl" autoplay playsinline></video>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btnSnap">📸 拍照</button>
+          <button class="btn btn-outline" id="btnStopCam">✖ 关闭摄像头</button>
+        </div>
+        <canvas id="snapCanvas" style="display:none"></canvas>
+      </div>
+
+      <!-- Preview -->
+      <div id="previewSection">
+        <img id="previewImg" alt="预览图" />
+        <div class="btn-row">
+          <button class="btn btn-success" id="btnOCR">🔍 开始识别</button>
+          <button class="btn btn-outline" id="btnRetake">↩ 重新选择</button>
+        </div>
+      </div>
+
+      <!-- Progress -->
+      <div id="progressWrap" style="width:100%">
+        <div id="progressBg"><div id="progressBar"></div></div>
+        <div id="progressLabel">正在识别…</div>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="settings-row" style="margin-top:16px;">
+      <label>识别语言：</label>
+      <select id="langSelect">
+        <option value="chi_sim+eng" selected>中文 + 英文</option>
+        <option value="chi_sim">中文</option>
+        <option value="eng">英文</option>
+        <option value="jpn">日文</option>
+        <option value="kor">韩文</option>
+      </select>
+      <label>表格列数：</label>
+      <select id="colsSelect">
+        <option value="auto" selected>自动检测</option>
+        <option value="2">2 列</option>
+        <option value="3">3 列</option>
+        <option value="4">4 列</option>
+        <option value="5">5 列</option>
+      </select>
+      <label>分隔符：</label>
+      <select id="delimSelect">
+        <option value="whitespace" selected>空白/制表符</option>
+        <option value="comma">逗号</option>
+        <option value="pipe">竖线 |</option>
+        <option value="colon">冒号</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Result Card -->
+  <div class="card" id="resultSection">
+    <div class="table-toolbar">
+      <h2>第二步：编辑并导出</h2>
+      <div class="toolbar-btns">
+        <button class="btn btn-outline" id="btnAddRow">＋ 添加行</button>
+        <button class="btn btn-outline" id="btnAddCol">＋ 添加列</button>
+        <button class="btn btn-success" id="btnExportCSV">⬇ 导出 CSV</button>
+        <button class="btn btn-outline" id="btnCopyTable">📋 复制表格</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table id="dataTable">
+        <thead><tr id="tableHead"></tr></thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+    <details class="raw-text-toggle">
+      <summary>▸ 查看原始识别文字</summary>
+      <div id="rawText"></div>
+    </details>
+  </div>
+
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ─── State ───────────────────────────────────────────────
+let currentImageDataUrl = null;
+let stream = null;
+
+// ─── Elements ────────────────────────────────────────────
+const btnCamera    = document.getElementById('btnCamera');
+const fileInput    = document.getElementById('fileInput');
+const cameraSection  = document.getElementById('cameraSection');
+const videoEl      = document.getElementById('videoEl');
+const btnSnap      = document.getElementById('btnSnap');
+const btnStopCam   = document.getElementById('btnStopCam');
+const snapCanvas   = document.getElementById('snapCanvas');
+const previewSection = document.getElementById('previewSection');
+const previewImg   = document.getElementById('previewImg');
+const btnOCR       = document.getElementById('btnOCR');
+const btnRetake    = document.getElementById('btnRetake');
+const progressWrap = document.getElementById('progressWrap');
+const progressBar  = document.getElementById('progressBar');
+const progressLabel= document.getElementById('progressLabel');
+const langSelect   = document.getElementById('langSelect');
+const colsSelect   = document.getElementById('colsSelect');
+const delimSelect  = document.getElementById('delimSelect');
+const resultSection= document.getElementById('resultSection');
+const tableHead    = document.getElementById('tableHead');
+const tableBody    = document.getElementById('tableBody');
+const rawText      = document.getElementById('rawText');
+const btnExportCSV = document.getElementById('btnExportCSV');
+const btnCopyTable = document.getElementById('btnCopyTable');
+const btnAddRow    = document.getElementById('btnAddRow');
+const btnAddCol    = document.getElementById('btnAddCol');
+const toast        = document.getElementById('toast');
+
+// ─── Toast ───────────────────────────────────────────────
+function showToast(msg, duration = 2200) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), duration);
+}
+
+// ─── Camera ──────────────────────────────────────────────
+btnCamera.addEventListener('click', async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 } }
+    });
+    videoEl.srcObject = stream;
+    cameraSection.style.display = 'flex';
+    previewSection.style.display = 'none';
+  } catch (e) {
+    showToast('无法访问摄像头，请检查权限或改用文件上传');
+  }
+});
+
+function stopCamera() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  cameraSection.style.display = 'none';
+}
+
+btnStopCam.addEventListener('click', stopCamera);
+
+btnSnap.addEventListener('click', () => {
+  snapCanvas.width  = videoEl.videoWidth;
+  snapCanvas.height = videoEl.videoHeight;
+  snapCanvas.getContext('2d').drawImage(videoEl, 0, 0);
+  const dataUrl = snapCanvas.toDataURL('image/jpeg', .92);
+  stopCamera();
+  showPreview(dataUrl);
+});
+
+// ─── File Upload ─────────────────────────────────────────
+fileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => showPreview(ev.target.result);
+  reader.readAsDataURL(file);
+  fileInput.value = '';
+});
+
+function showPreview(dataUrl) {
+  currentImageDataUrl = dataUrl;
+  previewImg.src = dataUrl;
+  previewSection.style.display = 'flex';
+  resultSection.style.display = 'none';
+}
+
+btnRetake.addEventListener('click', () => {
+  previewSection.style.display = 'none';
+  currentImageDataUrl = null;
+});
+
+// ─── OCR ─────────────────────────────────────────────────
+btnOCR.addEventListener('click', async () => {
+  if (!currentImageDataUrl) return;
+  progressWrap.style.display = 'block';
+  previewSection.style.display = 'none';
+  btnOCR.disabled = true;
+
+  try {
+    const worker = await Tesseract.createWorker(langSelect.value, 1, {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          const pct = Math.round(m.progress * 100);
+          progressBar.style.width = pct + '%';
+          progressLabel.textContent = `识别中… ${pct}%`;
+        }
+      }
+    });
+
+    const { data } = await worker.recognize(currentImageDataUrl);
+    await worker.terminate();
+
+    progressWrap.style.display = 'none';
+    rawText.textContent = data.text;
+    buildTable(data.text);
+    resultSection.style.display = 'block';
+    resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    progressWrap.style.display = 'none';
+    previewSection.style.display = 'flex';
+    showToast('识别失败：' + err.message, 3500);
+  }
+  btnOCR.disabled = false;
+});
+
+// ─── Text → Table ─────────────────────────────────────────
+function splitLine(line) {
+  const d = delimSelect.value;
+  if (d === 'comma')      return line.split(',').map(s => s.trim());
+  if (d === 'pipe')       return line.split('|').map(s => s.trim()).filter(Boolean);
+  if (d === 'colon')      return line.split(':').map(s => s.trim());
+  // whitespace / tab (default)
+  return line.trim().split(/\s{2,}|\t+/).map(s => s.trim()).filter(Boolean);
+}
+
+function buildTable(text) {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) { showToast('未识别到任何文字'); return; }
+
+  let rows = lines.map(l => splitLine(l));
+
+  // Auto-detect column count (use mode of column counts)
+  let colCount;
+  if (colsSelect.value === 'auto') {
+    const freq = {};
+    rows.forEach(r => { freq[r.length] = (freq[r.length] || 0) + 1; });
+    colCount = +Object.entries(freq).sort((a,b) => b[1]-a[1])[0][0];
+    colCount = Math.max(colCount, 1);
+  } else {
+    colCount = +colsSelect.value;
+  }
+
+  // Pad / trim each row
+  rows = rows.map(r => {
+    while (r.length < colCount) r.push('');
+    return r.slice(0, colCount);
+  });
+
+  // Header row = first row
+  const headers = rows[0];
+  const bodyRows = rows.slice(1);
+
+  // Render
+  tableHead.innerHTML = '';
+  headers.forEach((h, i) => {
+    const th = document.createElement('th');
+    th.contentEditable = true;
+    th.textContent = h || `列 ${i+1}`;
+    tableHead.appendChild(th);
+  });
+  // delete-col buttons
+  const thDel = document.createElement('th');
+  thDel.textContent = '操作';
+  thDel.style.cssText = 'width:56px;text-align:center';
+  tableHead.appendChild(thDel);
+
+  tableBody.innerHTML = '';
+  bodyRows.forEach(row => appendRow(row, colCount));
+}
+
+function appendRow(cells = [], colCount) {
+  const cols = colCount || tableHead.children.length - 1;
+  const tr = document.createElement('tr');
+  for (let i = 0; i < cols; i++) {
+    const td = document.createElement('td');
+    td.contentEditable = true;
+    td.textContent = cells[i] || '';
+    tr.appendChild(td);
+  }
+  // delete row button
+  const tdDel = document.createElement('td');
+  tdDel.style.textAlign = 'center';
+  const btn = document.createElement('button');
+  btn.textContent = '✖';
+  btn.title = '删除此行';
+  btn.style.cssText = 'border:none;background:none;color:#ef4444;cursor:pointer;font-size:1rem';
+  btn.addEventListener('click', () => tr.remove());
+  tdDel.appendChild(btn);
+  tr.appendChild(tdDel);
+  tableBody.appendChild(tr);
+}
+
+// ─── Table actions ────────────────────────────────────────
+btnAddRow.addEventListener('click', () => {
+  const cols = tableHead.children.length - 1;
+  appendRow([], cols);
+  showToast('已添加新行');
+});
+
+btnAddCol.addEventListener('click', () => {
+  const newHeader = document.createElement('th');
+  newHeader.contentEditable = true;
+  newHeader.textContent = `列 ${tableHead.children.length}`;
+  tableHead.insertBefore(newHeader, tableHead.lastElementChild);
+  tableBody.querySelectorAll('tr').forEach(tr => {
+    const td = document.createElement('td');
+    td.contentEditable = true;
+    tr.insertBefore(td, tr.lastElementChild);
+  });
+  showToast('已添加新列');
+});
+
+// ─── Export CSV ───────────────────────────────────────────
+function getTableData() {
+  const headers = [...tableHead.querySelectorAll('th:not(:last-child)')].map(th => th.textContent.trim());
+  const rows = [...tableBody.querySelectorAll('tr')].map(tr =>
+    [...tr.querySelectorAll('td:not(:last-child)')].map(td => td.textContent.trim())
+  );
+  return { headers, rows };
+}
+
+btnExportCSV.addEventListener('click', () => {
+  const { headers, rows } = getTableData();
+  const escape = v => `"${v.replace(/"/g,'""')}"`;
+  const csv = [headers, ...rows].map(r => r.map(escape).join(',')).join('\r\n');
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = `ocr_result_${Date.now()}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+  showToast('CSV 已下载');
+});
+
+btnCopyTable.addEventListener('click', async () => {
+  const { headers, rows } = getTableData();
+  const tsv = [headers, ...rows].map(r => r.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(tsv);
+    showToast('表格已复制到剪贴板（可直接粘贴到 Excel）');
+  } catch {
+    showToast('复制失败，请手动复制');
+  }
+});
+</script>
+</body>
+</html>
